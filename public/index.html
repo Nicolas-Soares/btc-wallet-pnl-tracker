@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Bitcoin PnL Tracker</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="container main-content">
+      <div id="global-status" class="status-banner" role="status" aria-live="polite" hidden></div>
+
+      <!-- Portfolio Summary -->
+      <section aria-labelledby="portfolio-heading" class="section">
+        <div class="section-header portfolio-top">
+          <div>
+            <h1 id="portfolio-heading" class="page-heading">Portfolio</h1>
+            <span id="last-updated" class="muted-text"></span>
+          </div>
+
+          <div class="topbar-actions">
+            <div class="spot-pill" aria-live="polite">
+              <span class="spot-label"><span class="hl-btc hl-btc-aura">1 ₿</span> =</span>
+              <strong id="spot-price" class="tabular">--</strong>
+            </div>
+            <button id="refresh-btn" type="button" class="btn btn-refresh">
+              Refresh
+            </button>
+          </div>
+        </div>
+
+        <div class="kpi-grid">
+          <article class="kpi-card kpi-hero">
+            <span class="kpi-label">Total <span class="pnl-case">PnL</span> (<span class="hl-usd">USD</span>)</span>
+            <strong id="kpi-total-pnl" class="kpi-value tabular">--</strong>
+            <span id="kpi-total-pnl-pct" class="kpi-sub tabular"></span>
+          </article>
+
+          <article class="kpi-card">
+            <span class="kpi-label">Unrealized <span class="pnl-case">PnL</span></span>
+            <strong id="kpi-unrealized-pnl" class="kpi-value tabular">--</strong>
+          </article>
+
+          <article class="kpi-card">
+            <span class="kpi-label">Realized <span class="pnl-case">PnL</span></span>
+            <strong id="kpi-realized-pnl" class="kpi-value tabular">--</strong>
+          </article>
+
+          <article class="kpi-card">
+            <span class="kpi-label">Total <span class="hl-btc">₿</span> Holdings</span>
+            <strong id="kpi-holdings-btc" class="kpi-value tabular">--</strong>
+            <span id="kpi-avg-buy" class="kpi-sub tabular">Avg buy: --</span>
+          </article>
+
+          <article class="kpi-card">
+            <span class="kpi-label">Cost Basis (<span class="hl-usd">USD</span>)</span>
+            <strong id="kpi-cost-basis" class="kpi-value tabular">--</strong>
+            <span class="kpi-sub">What you paid for your current <span class="hl-btc">₿</span></span>
+          </article>
+
+          <article class="kpi-card">
+            <span class="kpi-label">Current Value (<span class="hl-usd">USD</span>)</span>
+            <strong id="kpi-current-value" class="kpi-value tabular">--</strong>
+            <span class="kpi-sub">Holdings × live <span class="hl-btc">₿</span> price</span>
+          </article>
+        </div>
+      </section>
+
+      <!-- Wallets Management -->
+      <section aria-labelledby="wallets-heading" class="section">
+        <div class="section-header">
+          <h2 id="wallets-heading">Tracked Wallets</h2>
+          <span id="wallet-count" class="muted-text">0 wallets</span>
+        </div>
+
+        <form id="add-wallet-form" class="wallet-form" aria-labelledby="wallets-heading" novalidate>
+          <div class="form-field form-field-address">
+            <label for="wallet-address">Bitcoin Address</label>
+            <input
+              id="wallet-address"
+              name="address"
+              type="text"
+              required
+              autocomplete="off"
+              autocorrect="off"
+              autocapitalize="none"
+              spellcheck="false"
+              enterkeyhint="next"
+              aria-describedby="address-error"
+            />
+            <span id="address-error" class="field-error" role="alert" aria-live="assertive" hidden></span>
+          </div>
+
+          <div class="form-field form-field-label">
+            <label for="wallet-label">Label (optional)</label>
+            <input
+              id="wallet-label"
+              name="label"
+              type="text"
+              maxlength="80"
+              enterkeyhint="done"
+            />
+          </div>
+
+          <div class="form-actions">
+            <button id="add-wallet-btn" type="submit" class="btn btn-primary">
+              Add Wallet
+            </button>
+          </div>
+        </form>
+
+        <div id="wallets-list" class="wallets-grid" aria-live="polite"></div>
+      </section>
+
+      <!-- Transaction History -->
+      <section aria-labelledby="tx-heading" class="section">
+        <div class="section-header">
+          <h2 id="tx-heading">Transaction History</h2>
+          <div class="filter-group">
+            <label for="wallet-filter" class="visually-hidden">Filter by wallet</label>
+            <select id="wallet-filter" name="walletFilter">
+              <option value="all">All Wallets</option>
+            </select>
+          </div>
+        </div>
+
+        <div
+          tabindex="0"
+          role="region"
+          aria-labelledby="tx-table-caption"
+          class="table-wrapper"
+        >
+          <table class="tx-table">
+            <caption id="tx-table-caption" class="visually-hidden">
+              Bitcoin wallet transactions with date, BTC amount, historical BTC price in USD, total value, and realized PnL
+            </caption>
+            <thead>
+              <tr>
+                <th scope="col">Date</th>
+                <th scope="col">Wallet</th>
+                <th scope="col">Type</th>
+                <th scope="col" class="num">Amount (<span class="hl-btc">₿</span>)</th>
+                <th scope="col" class="num"><span class="hl-btc">₿</span> Price (<span class="hl-usd">USD</span>)</th>
+                <th scope="col" class="num">Total (<span class="hl-usd">USD</span>)</th>
+                <th scope="col" class="num">Realized <span class="pnl-case">PnL</span></th>
+                <th scope="col">Tx</th>
+              </tr>
+            </thead>
+            <tbody id="tx-tbody">
+              <tr>
+                <td colspan="8" class="empty-cell">Loading portfolio data...</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <dialog id="remove-wallet-dialog" class="confirm-dialog" closedby="any" aria-labelledby="remove-dialog-title">
+      <form method="dialog" class="confirm-dialog-body">
+        <h1 id="remove-dialog-title" class="confirm-dialog-title">Remove wallet?</h1>
+        <p class="confirm-dialog-message">
+          <span id="remove-dialog-wallet-name" class="confirm-dialog-wallet"></span>
+          <span id="remove-dialog-wallet-address" class="confirm-dialog-address"></span>
+        </p>
+        <div class="confirm-dialog-actions">
+          <button type="submit" value="cancel" class="btn btn-secondary" autofocus>Cancel</button>
+          <button type="submit" value="confirm" class="btn btn-danger">Remove</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
