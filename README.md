@@ -25,6 +25,8 @@ npm start
 
 Open `http://localhost:3000` in your browser.
 
+On Windows, you can also double-click `setup-env.bat` to create `.env` from `.env.example`, and then run `start.bat` to install dependencies (if needed) and start the app.
+
 ## Optional Configuration
 
 Copy `.env.example` to `.env` if you want to customize the port, database path, or Mempool API base URL:

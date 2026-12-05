@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## [Unreleased]
 
 ### Added
+- Added Windows batch scripts at the project root: `setup-env.bat` (creates `.env` from `.env.example`) and `start.bat` (installs dependencies if missing and runs `npm start`), documented in `README.md`.
 - Added a custom Bitcoin coin SVG browser favicon (`public/favicon.svg`, linked in `public/index.html`).
 - Added `PATCH /api/wallets/:id` (`src/app.ts`, `src/db/wallets.ts`) and inline clickable wallet label editing in the dashboard (`public/app.js`, `public/styles.css`), persisting label changes directly to SQLite without triggering Mempool/Esplora refreshes.
 - Added 3-state clickable sorting (descending -> ascending -> unsorted) across `Date`, `Amount (₿)`, `₿ Price (USD)`, `Total (USD)`, and `Realized PnL` columns, plus a `Type` filter (`All Types`, `Buy`, `Sell`, `Internal (All)`, `Internal In`, `Internal Out`) in the Transaction History section (`public/index.html`, `public/app.js`, `public/styles.css`).
