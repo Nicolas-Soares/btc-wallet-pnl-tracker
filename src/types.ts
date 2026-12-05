@@ -1,3 +1,7 @@
+export type WalletInputKind = 'address' | 'xpub' | 'ypub' | 'zpub' | 'Zpub';
+
+export type BitcoinScriptType = 'p2wpkh' | 'p2sh-p2wpkh' | 'p2pkh' | 'p2wsh';
+
 export interface WalletRecord {
   id: number;
   address: string;
@@ -34,12 +38,35 @@ export interface MempoolTx {
   vout: MempoolTxOutput[];
 }
 
+export interface MempoolAddressStats {
+  address: string;
+  chain_stats: {
+    tx_count: number;
+    funded_txo_sum: number;
+    spent_txo_sum: number;
+  };
+  mempool_stats: {
+    tx_count: number;
+    funded_txo_sum: number;
+    spent_txo_sum: number;
+  };
+}
+
 export interface PricePoint {
   time: number;
   USD: number;
 }
 
+export interface DiscoveredWalletData {
+  kind: WalletInputKind;
+  scriptType: BitcoinScriptType | null;
+  addresses: string[];
+  txs: MempoolTx[];
+}
+
 export type TransactionType = 'BUY' | 'SELL' | 'INTERNAL';
+
+export type TransferDirection = 'IN' | 'OUT';
 
 export interface WalletTransaction {
   txid: string;
@@ -51,6 +78,7 @@ export interface WalletTransaction {
   confirmed: boolean;
   type: TransactionType;
   isInternalTransfer: boolean;
+  transferDirection?: TransferDirection | null;
   btcAmount: number;
   btcPriceUsd: number;
   usdValue: number;
@@ -63,6 +91,10 @@ export interface WalletPnL {
   address: string;
   label: string | null;
   createdAt: string;
+  kind: WalletInputKind;
+  scriptType: BitcoinScriptType | null;
+  derivedAddressCount: number;
+  synced: boolean;
   transactionCount: number;
   holdingsBtc: number;
   totalBoughtBtc: number;

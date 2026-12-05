@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import type { WalletRepository } from './db/wallets.ts';
 import { findPriceAtTimestamp, type MempoolService } from './services/mempool.ts';
 import { calculatePortfolioPnL } from './services/pnl.ts';
-import type { MempoolTx } from './types.ts';
+import type { DiscoveredWalletData } from './types.ts';
 import { validateBitcoinAddressFormat } from './utils/address.ts';
 
 export interface AppDependencies {
@@ -22,9 +22,14 @@ export function createApp({ walletRepo, mempool, publicDir = DEFAULT_PUBLIC_DIR 
   app.use(express.static(publicDir));
 
   app.get('/api/health', (_req, res) => {
+    const providers = mempool.getProviderInfo?.() ?? {
+      blockchain: 'Mempool.space',
+      prices: 'Mempool.space',
+    };
     res.json({
       status: 'ok',
-      provider: 'mempool.space',
+      provider: providers.blockchain,
+      providers,
     });
   });
 
@@ -33,15 +38,21 @@ export function createApp({ walletRepo, mempool, publicDir = DEFAULT_PUBLIC_DIR 
     res.json({ wallets });
   });
 
-  app.post('/api/wallets', async (req, res) => {
+  app.post('/api/wallets', (req, res) => {
     try {
-      const body = req.body as { address?: unknown; label?: unknown } | undefined;
+      const body = req.body as
+        | { address?: unknown; cosigners?: unknown; label?: unknown }
+        | undefined;
       const rawAddress = typeof body?.address === 'string' ? body.address : '';
       const rawLabel = typeof body?.label === 'string' ? body.label : null;
+      const rawCosigners = Array.isArray(body?.cosigners)
+        ? body.cosigners.filter((c): c is string => typeof c === 'string')
+        : undefined;
 
-      const formatCheck = validateBitcoinAddressFormat(rawAddress);
-      if (!formatCheck.valid || !formatCheck.normalized) {
-        res.status(400).json({ error: formatCheck.error ?? 'Invalid Bitcoin address.' });
+      // Offline validation only — never call Mempool.space on wallet creation
+      const formatCheck = validateBitcoinAddressFormat(rawAddress, rawCosigners);
+      if (!formatCheck.valid || !formatCheck.normalized || !formatCheck.kind) {
+        res.status(400).json({ error: formatCheck.error ?? 'Invalid Bitcoin address or xpub.' });
         return;
       }
 
@@ -49,22 +60,44 @@ export function createApp({ walletRepo, mempool, publicDir = DEFAULT_PUBLIC_DIR 
 
       const existing = walletRepo.getWalletByAddress(normalizedAddress);
       if (existing) {
-        res.status(409).json({ error: 'This Bitcoin wallet address is already tracked.' });
-        return;
-      }
-
-      const onlineCheck = await mempool.validateAddressOnline(normalizedAddress);
-      if (!onlineCheck.valid) {
-        res.status(400).json({ error: onlineCheck.error ?? 'Invalid Bitcoin address.' });
+        res.status(409).json({ error: 'This Bitcoin wallet is already tracked.' });
         return;
       }
 
       const created = walletRepo.addWallet(normalizedAddress, rawLabel);
-      res.status(201).json({ wallet: created });
+      res.status(201).json({
+        wallet: {
+          ...created,
+          kind: formatCheck.kind,
+        },
+      });
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to add wallet.';
-      res.status(502).json({ error: message });
+      res.status(500).json({ error: message });
     }
+  });
+
+  app.patch('/api/wallets/:id', (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'Invalid wallet ID.' });
+      return;
+    }
+
+    const body = req.body as { label?: unknown } | undefined;
+    const rawLabel = body?.label;
+    if (rawLabel !== undefined && rawLabel !== null && typeof rawLabel !== 'string') {
+      res.status(400).json({ error: 'Label must be a string or null.' });
+      return;
+    }
+
+    const updated = walletRepo.updateWalletLabel(id, rawLabel ?? null);
+    if (!updated) {
+      res.status(404).json({ error: 'Wallet not found.' });
+      return;
+    }
+
+    res.json({ wallet: updated });
   });
 
   app.delete('/api/wallets/:id', (req, res) => {
@@ -92,18 +125,13 @@ export function createApp({ walletRepo, mempool, publicDir = DEFAULT_PUBLIC_DIR 
         wallets.length > 0 ? mempool.fetchHistoricalPricesUsd() : Promise.resolve([]),
       ]);
 
-      const txsByAddress = new Map<string, MempoolTx[]>();
+      const discoveredByWalletId = new Map<number, DiscoveredWalletData>();
 
       if (wallets.length > 0) {
-        const txResults = await Promise.all(
-          wallets.map(async (wallet) => {
-            const txs = await mempool.fetchAddressTransactions(wallet.address);
-            return [wallet.address, txs] as const;
-          })
-        );
-
-        for (const [address, txs] of txResults) {
-          txsByAddress.set(address, txs);
+        // Discover wallets sequentially to stay polite to Mempool.space public rate limits
+        for (const wallet of wallets) {
+          const discovered = await mempool.discoverWalletData(wallet.address);
+          discoveredByWalletId.set(wallet.id, discovered);
         }
       }
 
@@ -112,7 +140,7 @@ export function createApp({ walletRepo, mempool, publicDir = DEFAULT_PUBLIC_DIR 
 
       const summary = calculatePortfolioPnL(
         wallets,
-        txsByAddress,
+        discoveredByWalletId,
         priceLookup,
         currentBtcPriceUsd
       );

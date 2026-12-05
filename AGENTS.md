@@ -19,16 +19,16 @@
 
 - **Runtime:** Node.js v24+ with native TypeScript execution (`node --env-file-if-exists=.env src/server.ts`). Keep all TypeScript syntax erasable (`erasableSyntaxOnly: true` in `tsconfig.json`; use `import type`, avoid `enum` and constructor parameter properties).
 - **Backend:** Express 5 (`src/app.ts`, `src/server.ts`) + built-in `node:sqlite` (`src/db/wallets.ts`).
-- **Blockchain & Price Data:** 100% **Mempool.space** public REST API (`src/services/mempool.ts`) — zero API keys required:
-  - Address validation: `GET /api/address/{address}`
+- **Blockchain & Price Data:** 100% **Mempool.space** public REST API (`src/services/mempool.ts`) — zero API keys required. Mempool.space is fetched **only** on initial page load and when the user clicks **Refresh** (`GET /api/portfolio`); adding or removing wallets (`POST /api/wallets`, `DELETE /api/wallets/:id`) performs offline validation/persistence only with zero Mempool network calls:
+  - Address stats (for xpub gap-limit discovery): `GET /api/address/{address}`
   - Transaction history (paginated): `GET /api/address/{address}/txs` and `GET /api/address/{address}/txs/chain/{last_seen_txid}`
   - Live spot price: `GET /api/v1/prices`
   - Historical USD price table (back to 2010): `GET /api/v1/historical-price?currency=USD`
 - **PnL Engine (`src/services/pnl.ts`):**
   - Uses **Average Cost Basis** with **Realized PnL**, **Unrealized PnL**, and **Total PnL (`Realized + Unrealized`)** in USD.
-  - Individual wallet PnL evaluates each wallet's own net satoshi inflows (`BUY`) and outflows (`SELL`), automatically netting out change outputs returning to the same address.
+  - Individual wallet PnL evaluates each wallet's own net satoshi inflows (`BUY`) and outflows (`SELL`) across all addresses belonging to that wallet (automatically netting out change outputs returning to either the same address or a derived `1/i` change address of an `xpub`/`ypub`/`zpub`).
   - Aggregated portfolio PnL deduplicates transactions by `txid` across all tracked wallets and ignores pure internal transfers between tracked wallets (only reducing BTC holdings by the on-chain mining fee while preserving USD cost basis).
-- **Supported Addresses:** Individual Bitcoin mainnet addresses only — Legacy (`1...`), P2SH (`3...`), Native SegWit Bech32 (`bc1q...`), and Taproot Bech32m (`bc1p...`). Extended public keys (`xpub`/`ypub`/`zpub`) are intentionally not supported.
+- **Supported Wallet Inputs:** **Single-sig extended public keys** (`xpub`, `ypub`, `zpub` — derived locally via `@scure/bip32` with BIP44 gap limit 20 across receive `0/i` and change `1/i` chains, auto-detecting Native SegWit / Nested SegWit / Legacy for `xpub`), **Electrum 2FA / Multisig P2WSH extended public keys** (`Zpub` 2-of-3 `sortedmulti` stored canonically as `Zpub2of3:<k1>,<k2>,<k3>`), AND **individual Bitcoin mainnet addresses** — Legacy (`1...`), P2SH (`3...`), Native SegWit Bech32 (`bc1q...`), and Taproot Bech32m (`bc1p...`). Private keys (`xprv`/`yprv`/`zprv`/`Zprv`) are strictly rejected.
 - **Frontend (`public/`):** Static vanilla HTML5, CSS3, and ES Modules (`public/index.html`, `public/styles.css`, `public/app.js`).
 
 ## Directory Structure

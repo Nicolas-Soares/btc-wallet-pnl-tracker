@@ -9,7 +9,7 @@ A lightweight, self-hosted web app to track Bitcoin Profit & Loss (PnL) across m
 - **Individual & Portfolio PnL (USD):**
   - Uses **Average Cost Basis** to calculate **Realized PnL**, **Unrealized PnL**, and **Total PnL**.
   - Automatically nets out change outputs returning to the same address.
-  - Automatically detects and excludes internal transfers between your own tracked wallets from Total Portfolio PnL.
+  - Automatically detects and excludes internal transfers between your own tracked wallets from both individual wallet PnL and Total Portfolio PnL, carrying over cost basis chronologically from sender to receiver.
 - **Simple, fast UI:** View portfolio summary, per-wallet PnL cards, add/remove wallets anytime, filter transactions by wallet, and refresh on demand.
 
 ## Requirements

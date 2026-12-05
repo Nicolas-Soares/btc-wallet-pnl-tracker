@@ -6,9 +6,15 @@ import { MempoolClient } from './services/mempool.ts';
 const port = Number(process.env.PORT ?? 3000);
 const dbPath = resolve(process.env.DB_PATH ?? './data/wallets.db');
 const mempoolBaseUrl = process.env.MEMPOOL_API_BASE_URL ?? 'https://mempool.space/api';
+const esploraBaseUrl = process.env.ESPLORA_API_BASE_URL?.trim() || mempoolBaseUrl;
+const parsedGapLimit = Number(process.env.MEMPOOL_GAP_LIMIT);
+const mempoolGapLimit =
+  Number.isInteger(parsedGapLimit) && parsedGapLimit > 0 ? parsedGapLimit : 20;
 
 const walletRepo = new WalletRepository(dbPath);
-const mempool = new MempoolClient(mempoolBaseUrl);
+const mempool = new MempoolClient(esploraBaseUrl, mempoolGapLimit, {
+  pricesBaseUrl: mempoolBaseUrl,
+});
 const app = createApp({ walletRepo, mempool });
 
 const server = app.listen(port, () => {

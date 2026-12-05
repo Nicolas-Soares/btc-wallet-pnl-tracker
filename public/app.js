@@ -16,6 +16,10 @@ const dateFormatter = new Intl.DateTimeFormat('en-US', {
 /** @type {any} */
 let currentPortfolio = null;
 let selectedWalletFilter = 'all';
+let selectedTypeFilter = 'all';
+/** @type {{ key: string | null, direction: 'descending' | 'ascending' | null }} */
+let sortState = { key: null, direction: null };
+let providerInfo = { blockchain: 'Mempool.space', prices: 'Mempool.space' };
 
 const els = {
   spotPrice: document.getElementById('spot-price'),
@@ -34,10 +38,16 @@ const els = {
   addWalletForm: document.getElementById('add-wallet-form'),
   walletAddressInput: document.getElementById('wallet-address'),
   walletLabelInput: document.getElementById('wallet-label'),
+  cosignersFields: document.getElementById('cosigners-fields'),
+  walletCosigner2Input: document.getElementById('wallet-cosigner-2'),
+  walletCosigner3Input: document.getElementById('wallet-cosigner-3'),
   addressError: document.getElementById('address-error'),
   addWalletBtn: document.getElementById('add-wallet-btn'),
   walletsList: document.getElementById('wallets-list'),
+  typeFilter: document.getElementById('type-filter'),
   walletFilter: document.getElementById('wallet-filter'),
+  txTable: document.getElementById('tx-table'),
+  txSortStatus: document.getElementById('tx-sort-status'),
   txTbody: document.getElementById('tx-tbody'),
   removeDialog: document.getElementById('remove-wallet-dialog'),
   removeDialogName: document.getElementById('remove-dialog-wallet-name'),
@@ -69,9 +79,26 @@ function formatPercent(value) {
   return `${sign}${value.toFixed(2)}%`;
 }
 
+function maskSix(value) {
+  if (!value || value.length <= 12) return value;
+  return `${value.slice(0, 6)}...${value.slice(-6)}`;
+}
+
 function truncateAddress(address) {
-  if (address.length <= 18) return address;
-  return `${address.slice(0, 10)}...${address.slice(-8)}`;
+  if (address.startsWith('Zpub2of3:')) {
+    const keys = address.slice('Zpub2of3:'.length).split(',');
+    const first = keys[0] || address;
+    return maskSix(first);
+  }
+  return maskSix(address);
+}
+
+function formatWalletAddressFull(address) {
+  if (address.startsWith('Zpub2of3:')) {
+    const keys = address.slice('Zpub2of3:'.length).split(',');
+    return keys.map(maskSix).join(' · ');
+  }
+  return maskSix(address);
 }
 
 function applyPnlClass(el, value) {
@@ -171,6 +198,120 @@ function createMetric(label, value, pnlValue = null) {
   return wrap;
 }
 
+function createWalletTitleButton(wallet, titleEl) {
+  const displayName = wallet.label || truncateAddress(wallet.address);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.className = 'wallet-title-btn';
+  btn.textContent = displayName;
+  btn.title = 'Click to rename wallet';
+  btn.setAttribute('aria-label', `Edit label for ${displayName}`);
+  btn.addEventListener('click', () => startInlineLabelEdit(wallet, titleEl));
+  return btn;
+}
+
+function startInlineLabelEdit(wallet, titleEl) {
+  const inputId = `edit-wallet-label-${wallet.id}`;
+  const labelEl = document.createElement('label');
+  labelEl.htmlFor = inputId;
+  labelEl.className = 'visually-hidden';
+  labelEl.textContent = 'Edit wallet label';
+
+  const input = document.createElement('input');
+  input.id = inputId;
+  input.type = 'text';
+  input.className = 'wallet-label-input';
+  input.maxLength = 80;
+  input.value = wallet.label || '';
+  input.setAttribute('autocomplete', 'off');
+
+  titleEl.replaceChildren(labelEl, input);
+  input.focus();
+  input.select();
+
+  let finished = false;
+  const restoreButton = () => {
+    titleEl.replaceChildren(createWalletTitleButton(wallet, titleEl));
+  };
+
+  async function commitEdit() {
+    if (finished) return;
+    finished = true;
+
+    const trimmed = input.value.trim().slice(0, 80);
+    const nextLabel = trimmed.length > 0 ? trimmed : null;
+    const prevLabel = wallet.label || null;
+
+    if (nextLabel === prevLabel) {
+      restoreButton();
+      return;
+    }
+
+    input.disabled = true;
+    try {
+      const response = await fetch(`/api/wallets/${wallet.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ label: nextLabel }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.error || `Failed to update wallet label (HTTP ${response.status})`);
+      }
+
+      const savedLabel = data.wallet?.label ?? null;
+      wallet.label = savedLabel;
+
+      if (currentPortfolio) {
+        for (const tx of wallet.transactions ?? []) {
+          tx.walletLabel = savedLabel;
+        }
+        for (const tx of currentPortfolio.transactions ?? []) {
+          if (tx.walletId === wallet.id) {
+            tx.walletLabel = savedLabel;
+          }
+        }
+      }
+
+      restoreButton();
+      if (currentPortfolio) {
+        renderWalletFilterOptions(currentPortfolio);
+      }
+
+      const displayWalletName = savedLabel || truncateAddress(wallet.address);
+      for (const row of els.txTbody.rows) {
+        if (row.dataset.walletId === String(wallet.id) && row.cells[1]) {
+          row.cells[1].textContent = displayWalletName;
+        }
+      }
+      setBanner('');
+    } catch (error) {
+      restoreButton();
+      setBanner(error instanceof Error ? error.message : 'Failed to update wallet label.', 'error');
+    }
+  }
+
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (event.isComposing || event.keyCode === 229) {
+        return;
+      }
+      void commitEdit();
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      finished = true;
+      restoreButton();
+    }
+  });
+
+  input.addEventListener('blur', () => {
+    if (!finished) {
+      void commitEdit();
+    }
+  });
+}
+
 function renderWallets(portfolio) {
   const count = portfolio.wallets.length;
   els.walletCount.textContent = `${count} wallet${count === 1 ? '' : 's'}`;
@@ -180,7 +321,7 @@ function renderWallets(portfolio) {
     const empty = document.createElement('div');
     empty.className = 'empty-state';
     empty.textContent =
-      'No Bitcoin wallets tracked yet. Add a mainnet address above to calculate your PnL.';
+      'No Bitcoin wallets tracked yet. Add a mainnet address or xpub/ypub/zpub above to calculate your PnL.';
     els.walletsList.append(empty);
     return;
   }
@@ -195,11 +336,11 @@ function renderWallets(portfolio) {
     const titleWrap = document.createElement('div');
     const title = document.createElement('h3');
     title.className = 'wallet-title';
-    title.textContent = wallet.label || truncateAddress(wallet.address);
+    title.append(createWalletTitleButton(wallet, title));
 
     const addrText = document.createElement('div');
     addrText.className = 'wallet-address-text';
-    addrText.textContent = wallet.address;
+    addrText.textContent = formatWalletAddressFull(wallet.address);
     titleWrap.append(title, addrText);
 
     const removeBtn = document.createElement('button');
@@ -212,30 +353,52 @@ function renderWallets(portfolio) {
 
     const metrics = document.createElement('div');
     metrics.className = 'wallet-metrics';
-    metrics.append(
-      createMetric(
-        'Wallet PnL',
-        `${formatSignedUsd(wallet.totalPnlUsd)} (${formatPercent(wallet.totalPnlPercent)})`,
-        wallet.totalPnlUsd
-      ),
-      createMetric('Holdings', formatBtc(wallet.holdingsBtc)),
-      createMetric('Unrealized PnL', formatSignedUsd(wallet.unrealizedPnlUsd), wallet.unrealizedPnlUsd),
-      createMetric('Realized PnL', formatSignedUsd(wallet.realizedPnlUsd), wallet.realizedPnlUsd),
-      createMetric('Cost Basis', formatUsd(wallet.costBasisUsd)),
-      createMetric('Current Value', formatUsd(wallet.currentValueUsd))
-    );
+    if (wallet.synced === false) {
+      metrics.append(
+        createMetric('Wallet PnL', '--'),
+        createMetric('Holdings', '--'),
+        createMetric('Unrealized PnL', '--'),
+        createMetric('Realized PnL', '--'),
+        createMetric('Cost Basis', '--'),
+        createMetric('Current Value', '--')
+      );
+    } else {
+      const walletPnlDisplay =
+        wallet.totalPnlPercent !== null
+          ? `${formatSignedUsd(wallet.totalPnlUsd)} (${formatPercent(wallet.totalPnlPercent)})`
+          : formatSignedUsd(wallet.totalPnlUsd);
+
+      metrics.append(
+        createMetric('Wallet PnL', walletPnlDisplay, wallet.totalPnlUsd),
+        createMetric('Holdings', formatBtc(wallet.holdingsBtc)),
+        createMetric('Unrealized PnL', formatSignedUsd(wallet.unrealizedPnlUsd), wallet.unrealizedPnlUsd),
+        createMetric('Realized PnL', formatSignedUsd(wallet.realizedPnlUsd), wallet.realizedPnlUsd),
+        createMetric('Cost Basis', formatUsd(wallet.costBasisUsd)),
+        createMetric('Current Value', formatUsd(wallet.currentValueUsd))
+      );
+    }
 
     const footer = document.createElement('div');
     footer.className = 'wallet-card-footer';
 
     const txCount = document.createElement('span');
-    txCount.className = 'muted-text';
-    txCount.textContent = `${wallet.transactionCount} transaction${wallet.transactionCount === 1 ? '' : 's'}`;
+    if (wallet.synced === false) {
+      txCount.className = 'wallet-sync-note';
+      txCount.textContent = 'Not synced yet — click Refresh';
+    } else {
+      txCount.className = 'muted-text';
+      const addrSuffix =
+        wallet.kind && wallet.kind !== 'address'
+          ? ` · ${wallet.derivedAddressCount} active address${wallet.derivedAddressCount === 1 ? '' : 'es'}`
+          : '';
+      txCount.textContent = `${wallet.transactionCount} transaction${wallet.transactionCount === 1 ? '' : 's'}${addrSuffix}`;
+    }
 
     const filterBtn = document.createElement('button');
     filterBtn.type = 'button';
     filterBtn.className = 'btn btn-ghost';
     filterBtn.textContent = 'View Transactions';
+    filterBtn.disabled = wallet.synced === false;
     filterBtn.addEventListener('click', () => {
       selectedWalletFilter = String(wallet.id);
       els.walletFilter.value = selectedWalletFilter;
@@ -273,13 +436,103 @@ function renderWalletFilterOptions(portfolio) {
   els.walletFilter.value = selectedWalletFilter;
 }
 
+function matchesTypeFilter(tx, filterValue) {
+  if (filterValue === 'all') return true;
+  const isInternal = tx.type === 'INTERNAL' || tx.isInternalTransfer;
+  if (filterValue === 'BUY') return tx.type === 'BUY' && !isInternal;
+  if (filterValue === 'SELL') return tx.type === 'SELL' && !isInternal;
+  if (filterValue === 'INTERNAL') return isInternal;
+  if (filterValue === 'INTERNAL_IN') return isInternal && tx.transferDirection === 'IN';
+  if (filterValue === 'INTERNAL_OUT') return isInternal && tx.transferDirection === 'OUT';
+  return true;
+}
+
+function applySortToTbody(announce, columnLabel = '') {
+  const rows = Array.from(els.txTbody.rows).filter((row) => row.dataset.defaultIndex !== undefined);
+  if (rows.length === 0) {
+    if (announce && els.txSortStatus) {
+      els.txSortStatus.textContent = sortState.key
+        ? `Sorted by ${columnLabel}, ${sortState.direction}, 0 rows`
+        : 'Sort cleared, default order, 0 rows';
+    }
+    return;
+  }
+
+  const key = sortState.key;
+  const direction = sortState.direction;
+
+  rows.sort((a, b) => {
+    const defaultDiff = Number(a.dataset.defaultIndex) - Number(b.dataset.defaultIndex);
+    if (!key || !direction) {
+      return defaultDiff;
+    }
+
+    const factor = direction === 'ascending' ? 1 : -1;
+
+    if (key === 'realizedPnl') {
+      const rawA = a.dataset.realizedPnl;
+      const rawB = b.dataset.realizedPnl;
+      const hasA = rawA !== undefined && rawA !== '';
+      const hasB = rawB !== undefined && rawB !== '';
+      if (!hasA && !hasB) return defaultDiff;
+      if (!hasA) return 1;
+      if (!hasB) return -1;
+      const diff = Number(rawA) - Number(rawB);
+      return diff !== 0 ? factor * diff : defaultDiff;
+    }
+
+    const diff = Number(a.dataset[key]) - Number(b.dataset[key]);
+    return diff !== 0 ? factor * diff : defaultDiff;
+  });
+
+  const canMoveBefore = typeof els.txTbody.moveBefore === 'function';
+  for (const row of rows) {
+    if (canMoveBefore) {
+      els.txTbody.moveBefore(row, null);
+    } else {
+      els.txTbody.append(row);
+    }
+  }
+
+  if (announce && els.txSortStatus) {
+    els.txSortStatus.textContent = key
+      ? `Sorted by ${columnLabel}, ${direction}, ${rows.length} rows`
+      : `Sort cleared, default order, ${rows.length} rows`;
+  }
+}
+
+function handleSort(button) {
+  const th = button.closest('th');
+  if (!th || !els.txTable) return;
+  const key = th.dataset.sortKey;
+  if (!key) return;
+
+  if (sortState.key !== key) {
+    sortState = { key, direction: 'descending' };
+  } else if (sortState.direction === 'descending') {
+    sortState = { key, direction: 'ascending' };
+  } else {
+    sortState = { key: null, direction: null };
+  }
+
+  for (const header of els.txTable.tHead.rows[0].cells) {
+    header.removeAttribute('aria-sort');
+  }
+  if (sortState.key && sortState.direction) {
+    th.setAttribute('aria-sort', sortState.direction);
+  }
+
+  applySortToTbody(true, button.textContent.trim());
+}
+
 function renderTransactions(portfolio) {
   els.txTbody.replaceChildren();
 
-  const txs =
-    selectedWalletFilter === 'all'
-      ? portfolio.transactions
-      : portfolio.transactions.filter((tx) => String(tx.walletId) === selectedWalletFilter);
+  const txs = portfolio.transactions.filter((tx) => {
+    const matchesWallet =
+      selectedWalletFilter === 'all' || String(tx.walletId) === selectedWalletFilter;
+    return matchesWallet && matchesTypeFilter(tx, selectedTypeFilter);
+  });
 
   if (txs.length === 0) {
     const row = document.createElement('tr');
@@ -289,14 +542,22 @@ function renderTransactions(portfolio) {
     cell.textContent =
       portfolio.walletCount === 0
         ? 'Add a Bitcoin wallet address to view its transaction history.'
-        : 'No transactions found for the selected wallet.';
+        : 'No transactions match the selected filters.';
     row.append(cell);
     els.txTbody.append(row);
     return;
   }
 
-  for (const tx of txs) {
+  for (let index = 0; index < txs.length; index++) {
+    const tx = txs[index];
     const row = document.createElement('tr');
+    row.dataset.walletId = String(tx.walletId);
+    row.dataset.defaultIndex = String(index);
+    row.dataset.date = String(tx.blockTime);
+    row.dataset.amount = String(tx.btcAmount);
+    row.dataset.price = String(tx.btcPriceUsd);
+    row.dataset.total = String(tx.usdValue);
+    row.dataset.realizedPnl = tx.realizedPnlUsd === null ? '' : String(tx.realizedPnlUsd);
 
     const dateTh = document.createElement('th');
     dateTh.scope = 'row';
@@ -311,24 +572,33 @@ function renderTransactions(portfolio) {
 
     const walletTd = document.createElement('td');
     walletTd.textContent = tx.walletLabel || truncateAddress(tx.walletAddress);
-    walletTd.title = tx.walletAddress;
+
+    const isInternal = tx.type === 'INTERNAL' || tx.isInternalTransfer;
+    const isInflow = tx.type === 'BUY' || (isInternal && tx.transferDirection === 'IN');
 
     const typeTd = document.createElement('td');
-    const typeBadge = document.createElement('span');
-    typeBadge.className = `badge ${tx.type === 'BUY' ? 'badge-buy' : 'badge-sell'}`;
-    typeBadge.textContent = tx.type === 'BUY' ? 'Buy' : 'Sell';
-    typeTd.append(typeBadge);
-    if (tx.isInternalTransfer) {
+    if (isInternal) {
       const intBadge = document.createElement('span');
       intBadge.className = 'badge badge-internal';
-      intBadge.textContent = 'Internal';
-      intBadge.title = 'Internal transfer between your tracked wallets (excluded from Total Portfolio PnL)';
+      intBadge.textContent =
+        tx.transferDirection === 'IN'
+          ? 'Internal In'
+          : tx.transferDirection === 'OUT'
+            ? 'Internal Out'
+            : 'Internal';
+      intBadge.title =
+        'Internal transfer between your tracked wallets (excluded from PnL; cost basis carried over)';
       typeTd.append(intBadge);
+    } else {
+      const typeBadge = document.createElement('span');
+      typeBadge.className = `badge ${tx.type === 'BUY' ? 'badge-buy' : 'badge-sell'}`;
+      typeBadge.textContent = tx.type === 'BUY' ? 'Buy' : 'Sell';
+      typeTd.append(typeBadge);
     }
 
     const amountTd = document.createElement('td');
     amountTd.className = 'num tabular';
-    setHighlightedText(amountTd, `${tx.type === 'BUY' ? '+' : '-'}${formatBtc(tx.btcAmount)}`);
+    setHighlightedText(amountTd, `${isInflow ? '+' : '-'}${formatBtc(tx.btcAmount)}`);
 
     const priceTd = document.createElement('td');
     priceTd.className = 'num tabular';
@@ -360,12 +630,36 @@ function renderTransactions(portfolio) {
     row.append(dateTh, walletTd, typeTd, amountTd, priceTd, totalTd, realizedTd, linkTd);
     els.txTbody.append(row);
   }
+
+  if (sortState.key) {
+    applySortToTbody(false);
+  }
+}
+
+async function loadProviderInfo() {
+  try {
+    const response = await fetch('/api/health');
+    if (!response.ok) return;
+    const data = await response.json();
+    if (data?.providers?.blockchain && data?.providers?.prices) {
+      providerInfo = {
+        blockchain: data.providers.blockchain,
+        prices: data.providers.prices,
+      };
+    }
+  } catch {
+    // Keep default provider names if /api/health is unavailable
+  }
 }
 
 async function loadPortfolio() {
   els.refreshBtn.disabled = true;
   els.refreshBtn.textContent = 'Refreshing...';
-  setBanner('Fetching live Bitcoin transactions and USD prices from Mempool.space...', 'info');
+  const loadingMessage =
+    providerInfo.blockchain === providerInfo.prices
+      ? `Fetching live Bitcoin transactions and USD prices from ${providerInfo.blockchain}...`
+      : `Fetching live Bitcoin transactions from ${providerInfo.blockchain} and USD prices from ${providerInfo.prices}...`;
+  setBanner(loadingMessage, 'info');
 
   try {
     const response = await fetch('/api/portfolio');
@@ -389,16 +683,40 @@ async function loadPortfolio() {
   }
 }
 
+function syncCosignerVisibility() {
+  const cleaned = els.walletAddressInput.value.replace(/\s+/g, '');
+  const isZpub = cleaned.startsWith('Zpub');
+  els.cosignersFields.hidden = !isZpub;
+  if (!isZpub) {
+    els.walletCosigner2Input.value = '';
+    els.walletCosigner3Input.value = '';
+  }
+}
+
 async function handleAddWallet(event) {
   event.preventDefault();
   setAddressError('');
 
-  const address = els.walletAddressInput.value.trim();
+  const address = els.walletAddressInput.value.replace(/\s+/g, '');
   const label = els.walletLabelInput.value.trim();
+  const isZpub = address.startsWith('Zpub');
+  const cosigner2 = els.walletCosigner2Input.value.replace(/\s+/g, '');
+  const cosigner3 = els.walletCosigner3Input.value.replace(/\s+/g, '');
 
   if (!address) {
-    setAddressError('Please enter a Bitcoin mainnet wallet address.');
+    setAddressError('Please enter a Bitcoin mainnet address or xpub/ypub/zpub/Zpub.');
     els.walletAddressInput.focus();
+    return;
+  }
+
+  if (isZpub && (!cosigner2 || !cosigner3)) {
+    els.cosignersFields.hidden = false;
+    setAddressError('Please enter all 3 Zpub cosigner keys (Keystores 1, 2, and 3 from Electrum).');
+    if (!cosigner2) {
+      els.walletCosigner2Input.focus();
+    } else {
+      els.walletCosigner3Input.focus();
+    }
     return;
   }
 
@@ -406,10 +724,15 @@ async function handleAddWallet(event) {
   els.addWalletBtn.textContent = 'Adding...';
 
   try {
+    const payload = {
+      address,
+      label: label || null,
+      ...(isZpub ? { cosigners: [cosigner2, cosigner3] } : {}),
+    };
     const response = await fetch('/api/wallets', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ address, label: label || null }),
+      body: JSON.stringify(payload),
     });
     const data = await response.json();
 
@@ -420,7 +743,53 @@ async function handleAddWallet(event) {
     }
 
     els.addWalletForm.reset();
-    await loadPortfolio();
+    syncCosignerVisibility();
+
+    // Update UI list locally without fetching Mempool.space until user clicks Refresh
+    if (!currentPortfolio) {
+      currentPortfolio = {
+        updatedAt: new Date().toISOString(),
+        currentBtcPriceUsd: 0,
+        walletCount: 0,
+        transactionCount: 0,
+        totalHoldingsBtc: 0,
+        totalBoughtBtc: 0,
+        totalSoldBtc: 0,
+        totalCostBasisUsd: 0,
+        totalCurrentValueUsd: 0,
+        averageBuyPriceUsd: 0,
+        realizedPnlUsd: 0,
+        unrealizedPnlUsd: 0,
+        totalPnlUsd: 0,
+        totalPnlPercent: null,
+        wallets: [],
+        transactions: [],
+      };
+    }
+
+    currentPortfolio.wallets.push({
+      ...data.wallet,
+      scriptType: null,
+      derivedAddressCount: 0,
+      synced: false,
+      transactionCount: 0,
+      holdingsBtc: 0,
+      totalBoughtBtc: 0,
+      totalSoldBtc: 0,
+      costBasisUsd: 0,
+      currentValueUsd: 0,
+      averageBuyPriceUsd: 0,
+      realizedPnlUsd: 0,
+      unrealizedPnlUsd: 0,
+      totalPnlUsd: 0,
+      totalPnlPercent: null,
+      transactions: [],
+    });
+    currentPortfolio.walletCount = currentPortfolio.wallets.length;
+
+    renderWallets(currentPortfolio);
+    renderWalletFilterOptions(currentPortfolio);
+    setBanner('Wallet added. Click Refresh to fetch data from Mempool.space.', 'info');
   } catch (error) {
     setAddressError(error instanceof Error ? error.message : 'Network error adding wallet.');
     els.walletAddressInput.focus();
@@ -433,7 +802,7 @@ async function handleAddWallet(event) {
 function handleRemoveWallet(wallet) {
   pendingRemoveWallet = wallet;
   els.removeDialogName.textContent = wallet.label || truncateAddress(wallet.address);
-  els.removeDialogAddress.textContent = wallet.address;
+  els.removeDialogAddress.textContent = formatWalletAddressFull(wallet.address);
   els.removeDialog.returnValue = '';
   els.removeDialog.showModal();
 }
@@ -445,7 +814,37 @@ async function confirmRemoveWallet(wallet) {
       const data = await response.json().catch(() => ({}));
       throw new Error(data.error || `Failed to remove wallet (HTTP ${response.status})`);
     }
-    await loadPortfolio();
+
+    // Update UI list locally without fetching Mempool.space until user clicks Refresh
+    if (currentPortfolio) {
+      currentPortfolio.wallets = currentPortfolio.wallets.filter((w) => w.id !== wallet.id);
+      currentPortfolio.transactions = currentPortfolio.transactions.filter(
+        (tx) => tx.walletId !== wallet.id
+      );
+      currentPortfolio.walletCount = currentPortfolio.wallets.length;
+      currentPortfolio.transactionCount = currentPortfolio.transactions.length;
+
+      if (currentPortfolio.walletCount === 0) {
+        currentPortfolio.totalHoldingsBtc = 0;
+        currentPortfolio.totalBoughtBtc = 0;
+        currentPortfolio.totalSoldBtc = 0;
+        currentPortfolio.totalCostBasisUsd = 0;
+        currentPortfolio.totalCurrentValueUsd = 0;
+        currentPortfolio.averageBuyPriceUsd = 0;
+        currentPortfolio.realizedPnlUsd = 0;
+        currentPortfolio.unrealizedPnlUsd = 0;
+        currentPortfolio.totalPnlUsd = 0;
+        currentPortfolio.totalPnlPercent = null;
+        renderSummary(currentPortfolio);
+        setBanner('');
+      } else {
+        setBanner('Wallet removed. Click Refresh to recalculate portfolio PnL.', 'info');
+      }
+
+      renderWallets(currentPortfolio);
+      renderWalletFilterOptions(currentPortfolio);
+      renderTransactions(currentPortfolio);
+    }
   } catch (error) {
     setBanner(error instanceof Error ? error.message : 'Failed to remove wallet.', 'error');
   }
@@ -486,8 +885,19 @@ if (!('closedBy' in HTMLDialogElement.prototype)) {
 }
 
 els.addWalletForm.addEventListener('submit', handleAddWallet);
-els.walletAddressInput.addEventListener('input', () => setAddressError(''));
+els.walletAddressInput.addEventListener('input', () => {
+  setAddressError('');
+  syncCosignerVisibility();
+});
+els.walletCosigner2Input.addEventListener('input', () => setAddressError(''));
+els.walletCosigner3Input.addEventListener('input', () => setAddressError(''));
 els.refreshBtn.addEventListener('click', () => loadPortfolio());
+els.typeFilter.addEventListener('change', () => {
+  selectedTypeFilter = els.typeFilter.value;
+  if (currentPortfolio) {
+    renderTransactions(currentPortfolio);
+  }
+});
 els.walletFilter.addEventListener('change', () => {
   selectedWalletFilter = els.walletFilter.value;
   if (currentPortfolio) {
@@ -495,4 +905,16 @@ els.walletFilter.addEventListener('change', () => {
   }
 });
 
-loadPortfolio();
+els.txTable.addEventListener('command', (event) => {
+  if (event.command === '--sort' && event.source) {
+    handleSort(event.source);
+  }
+});
+
+if (!('commandForElement' in HTMLButtonElement.prototype)) {
+  for (const button of els.txTable.tHead.querySelectorAll('button[command="--sort"]')) {
+    button.addEventListener('click', () => handleSort(button));
+  }
+}
+
+loadProviderInfo().finally(() => loadPortfolio());

@@ -89,6 +89,23 @@ export class WalletRepository {
     };
   }
 
+  updateWalletLabel(id: number, label: string | null): WalletRecord | null {
+    const cleanLabel = label && label.trim().length > 0 ? label.trim().slice(0, 80) : null;
+    const stmt = this.db.prepare(
+      'UPDATE wallets SET label = ? WHERE id = ? RETURNING id, address, label, created_at'
+    );
+    const row = stmt.get(cleanLabel, id) as unknown as WalletRow | undefined;
+    if (!row) {
+      return null;
+    }
+    return {
+      id: row.id,
+      address: row.address,
+      label: row.label,
+      createdAt: row.created_at,
+    };
+  }
+
   removeWallet(id: number): boolean {
     const stmt = this.db.prepare('DELETE FROM wallets WHERE id = ?');
     const result = stmt.run(id);

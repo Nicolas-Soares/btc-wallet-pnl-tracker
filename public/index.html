@@ -5,6 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="color-scheme" content="light dark" />
     <title>Bitcoin PnL Tracker</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -82,7 +83,7 @@
 
         <form id="add-wallet-form" class="wallet-form" aria-labelledby="wallets-heading" novalidate>
           <div class="form-field form-field-address">
-            <label for="wallet-address">Bitcoin Address</label>
+            <label for="wallet-address">Bitcoin Address or xpub / ypub / zpub / Zpub</label>
             <input
               id="wallet-address"
               name="address"
@@ -114,6 +115,36 @@
               Add Wallet
             </button>
           </div>
+
+          <div id="cosigners-fields" class="cosigners-row" hidden>
+            <div class="form-field">
+              <label for="wallet-cosigner-2">Cosigner 2 Zpub (Keystore 2)</label>
+              <input
+                id="wallet-cosigner-2"
+                name="cosigner2"
+                type="text"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                enterkeyhint="next"
+              />
+            </div>
+
+            <div class="form-field">
+              <label for="wallet-cosigner-3">Cosigner 3 Zpub (Keystore 3)</label>
+              <input
+                id="wallet-cosigner-3"
+                name="cosigner3"
+                type="text"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                enterkeyhint="done"
+              />
+            </div>
+          </div>
         </form>
 
         <div id="wallets-list" class="wallets-grid" aria-live="polite"></div>
@@ -124,6 +155,16 @@
         <div class="section-header">
           <h2 id="tx-heading">Transaction History</h2>
           <div class="filter-group">
+            <label for="type-filter" class="visually-hidden">Filter by transaction type</label>
+            <select id="type-filter" name="typeFilter">
+              <option value="all">All Types</option>
+              <option value="BUY">Buy</option>
+              <option value="SELL">Sell</option>
+              <option value="INTERNAL">Internal (All)</option>
+              <option value="INTERNAL_IN">Internal In</option>
+              <option value="INTERNAL_OUT">Internal Out</option>
+            </select>
+
             <label for="wallet-filter" class="visually-hidden">Filter by wallet</label>
             <select id="wallet-filter" name="walletFilter">
               <option value="all">All Wallets</option>
@@ -131,25 +172,82 @@
           </div>
         </div>
 
+        <div id="tx-sort-status" class="visually-hidden" role="status" aria-live="polite"></div>
+
         <div
           tabindex="0"
           role="region"
           aria-labelledby="tx-table-caption"
           class="table-wrapper"
         >
-          <table class="tx-table">
+          <table id="tx-table" class="tx-table">
             <caption id="tx-table-caption" class="visually-hidden">
               Bitcoin wallet transactions with date, BTC amount, historical BTC price in USD, total value, and realized PnL
             </caption>
             <thead>
               <tr>
-                <th scope="col">Date</th>
+                <th scope="col" data-sort-key="date">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    commandfor="tx-table"
+                    command="--sort"
+                    aria-description="Sortable"
+                  >
+                    <span>Date</span>
+                    <span class="sort-indicator" aria-hidden="true"></span>
+                  </button>
+                </th>
                 <th scope="col">Wallet</th>
                 <th scope="col">Type</th>
-                <th scope="col" class="num">Amount (<span class="hl-btc">₿</span>)</th>
-                <th scope="col" class="num"><span class="hl-btc">₿</span> Price (<span class="hl-usd">USD</span>)</th>
-                <th scope="col" class="num">Total (<span class="hl-usd">USD</span>)</th>
-                <th scope="col" class="num">Realized <span class="pnl-case">PnL</span></th>
+                <th scope="col" class="num" data-sort-key="amount">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    commandfor="tx-table"
+                    command="--sort"
+                    aria-description="Sortable"
+                  >
+                    <span>Amount (<span class="hl-btc">₿</span>)</span>
+                    <span class="sort-indicator" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-sort-key="price">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    commandfor="tx-table"
+                    command="--sort"
+                    aria-description="Sortable"
+                  >
+                    <span><span class="hl-btc">₿</span> Price (<span class="hl-usd">USD</span>)</span>
+                    <span class="sort-indicator" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-sort-key="total">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    commandfor="tx-table"
+                    command="--sort"
+                    aria-description="Sortable"
+                  >
+                    <span>Total (<span class="hl-usd">USD</span>)</span>
+                    <span class="sort-indicator" aria-hidden="true"></span>
+                  </button>
+                </th>
+                <th scope="col" class="num" data-sort-key="realizedPnl">
+                  <button
+                    type="button"
+                    class="sort-btn"
+                    commandfor="tx-table"
+                    command="--sort"
+                    aria-description="Sortable"
+                  >
+                    <span>Realized <span class="pnl-case">PnL</span></span>
+                    <span class="sort-indicator" aria-hidden="true"></span>
+                  </button>
+                </th>
                 <th scope="col">Tx</th>
               </tr>
             </thead>
